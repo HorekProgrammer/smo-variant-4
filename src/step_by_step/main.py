@@ -1,9 +1,9 @@
 import argparse
 
 try:
-    from .model import Model
+    from .model import DEFAULT_SOURCE_INTERVALS, Model
 except ImportError:  # Direct launch: python src/step_by_step/main.py
-    from model import Model
+    from model import DEFAULT_SOURCE_INTERVALS, Model
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,7 +20,7 @@ def main() -> None:
     args = build_parser().parse_args()
     model = Model(
         buffer_capacity=3,
-        sources_params=[(1.0, 3.0), (1.5, 3.5), (2.0, 4.0)],
+        sources_params=DEFAULT_SOURCE_INTERVALS,
         devices_params=[0.45, 0.55],
         seed=args.seed,
     )

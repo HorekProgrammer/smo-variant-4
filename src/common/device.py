@@ -15,6 +15,8 @@ class Device:
         self.rng = rng or random.Random()
         self.current_request: Optional[Request] = None
         self.finish_time: Optional[float] = None
+        self.completed_count = 0
+        self.completed_busy_time = 0.0
 
     @property
     def is_free(self) -> bool:
@@ -33,9 +35,18 @@ class Device:
             raise RuntimeError(f"Device {self.id} is already free")
         request = self.current_request
         request.mark_completed(current_time)
+        self.completed_count += 1
+        self.completed_busy_time += request.service_time
         self.current_request = None
         self.finish_time = None
         return request
+
+    def busy_time_at(self, horizon: float) -> float:
+        if self.current_request is None:
+            return self.completed_busy_time
+        started_at = self.current_request.started_at
+        assert started_at is not None and self.finish_time is not None
+        return self.completed_busy_time + min(horizon, self.finish_time) - started_at
 
     def state(self) -> str:
         if self.is_free:

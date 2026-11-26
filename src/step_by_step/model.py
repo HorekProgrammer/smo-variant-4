@@ -11,6 +11,10 @@ from common.buffer import RingBuffer
 from common.device import Device
 from common.dispatchers import PlacementDispatcher, SelectionDispatcher
 from common.source import Source
+from common.statistics import SourceStatistics
+
+
+DEFAULT_SOURCE_INTERVALS = ((1.0, 3.0), (1.5, 3.5), (2.0, 4.0))
 
 
 @dataclass(order=True)
@@ -31,6 +35,7 @@ class Model:
         sources_params: Sequence[Tuple[float, float]],
         devices_params: Sequence[float],
         seed: Optional[int] = None,
+        trace: bool = True,
     ):
         if not sources_params:
             raise ValueError("At least one source is required")
@@ -39,6 +44,7 @@ class Model:
 
         master_rng = random.Random(seed)
         self.current_time = 0.0
+        self.trace = trace
         self.buffer = RingBuffer(buffer_capacity)
         self.sources = [
             Source(i + 1, a, b, random.Random(master_rng.randrange(2**63)))
@@ -48,6 +54,7 @@ class Model:
             Device(i + 1, mu, random.Random(master_rng.randrange(2**63)))
             for i, mu in enumerate(devices_params)
         ]
+        self.source_statistics = [SourceStatistics() for _ in self.sources]
         self.placement_dispatcher = PlacementDispatcher(self.buffer)
         self.selection_dispatcher = SelectionDispatcher(self.buffer, self.devices)
         self._events: List[Event] = []
@@ -79,9 +86,21 @@ class Model:
                 return
             request, device, finish_time = assigned
             self._schedule("COMPLETE", device.id, finish_time)
-            self.last_actions.append(
-                f"{request} -> П{device.id} до t={finish_time:.3f} (Д2Б4, Д2П2)"
-            )
+            if self.trace:
+                self.last_actions.append(
+                    f"{request} -> П{device.id} до t={finish_time:.3f} (Д2Б4, Д2П2)"
+                )
+
+    def run_until(self, horizon: float) -> int:
+        """Process events through horizon, leaving unfinished requests in place."""
+        if horizon < self.current_time:
+            raise ValueError("Horizon cannot precede the current time")
+        count = 0
+        while self._events and self._events[0].time <= horizon:
+            self.step()
+            count += 1
+        self.current_time = horizon
+        return count
 
     def step(self) -> bool:
         if not self._events:
@@ -98,21 +117,26 @@ class Model:
             accepted, evicted = self.placement_dispatcher.accept_request(
                 request, self.current_time
             )
-            self.last_event = f"Источник И{source.id} создал {request}"
-            if accepted:
-                self.last_actions.append(f"{request} записана в буфер (Д1ОЗ1)")
-            else:
+            if evicted is not None:
                 self.total_rejected += 1
-                self.last_actions.append(
-                    f"{evicted} вытеснена, {request} записана вместо неё (Д1ОО4)"
-                )
+                self.source_statistics[evicted.source_id - 1].record_rejection(evicted)
+            if self.trace:
+                self.last_event = f"Источник И{source.id} создал {request}"
+                if accepted:
+                    self.last_actions.append(f"{request} записана в буфер (Д1ОЗ1)")
+                else:
+                    self.last_actions.append(
+                        f"{evicted} вытеснена, {request} записана вместо неё (Д1ОО4)"
+                    )
         else:
             device = self.devices[event.entity_id - 1]
             request = device.finish_processing(self.current_time)
             self.total_processed += 1
             self.total_waiting_time += request.waiting_time
-            self.last_event = f"Прибор П{device.id} завершил {request}"
-            self.last_actions.append(f"{request} покинула систему")
+            self.source_statistics[request.source_id - 1].record_completion(request)
+            if self.trace:
+                self.last_event = f"Прибор П{device.id} завершил {request}"
+                self.last_actions.append(f"{request} покинула систему")
 
         self._dispatch()
         return True

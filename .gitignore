@@ -4,3 +4,4 @@ docs/img/word-parts/
 ~$*.docx
 *.pdf
 *.docx
+/results/
